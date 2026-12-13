@@ -6,8 +6,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/../core"
 echo "build-core-xcframework-tvos: in $(pwd), cargo: $(command -v cargo || echo none)"
-# cargo is already on PATH on CI; sourcing rustup's env file under `set -u` can abort the whole script silently.
-set +u; source "$HOME/.cargo/env" 2>/dev/null || true; set -u
+# cargo/rustup are already on PATH on CI (and sourcing rustup's env file silently ended the script there).
+set -x
 
 BUILDSTD="-Z build-std=std,panic_abort"
 LIB="libstremiox_core.a"
