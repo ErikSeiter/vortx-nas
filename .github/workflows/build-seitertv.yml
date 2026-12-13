@@ -1,0 +1,119 @@
+name: Build SeiterTV (NAS-only tvOS IPA)
+
+# Builds the NAS-only tvOS app (scheme SeiterTV, see app/project-nas.yml) on a GitHub macOS runner and
+# publishes the UNSIGNED .ipa as the release asset `seitertv-latest`. Resigner on the NAS fetches that
+# asset by URL and signs it with the Apple ID, like any other app. Everything this consumes is public:
+# the stremio-core engine is built from the core/ crate in this repo, no secrets are needed.
+#
+#   https://github.com/ErikSeiter/vortx-nas/releases/download/seitertv-latest/SeiterTV.ipa
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [nas-only]
+    paths:
+      - ".github/workflows/build-seitertv.yml"
+      - "app/**"
+      - "core/**"
+      - "scripts/build-core-xcframework-tvos.sh"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-seitertv
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select the newest Xcode on the runner
+        run: |
+          XCODE="$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+          echo "Selecting $XCODE"
+          sudo xcode-select -s "$XCODE"
+
+      - name: Show toolchain
+        id: toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk appletvos --show-sdk-version
+          echo "xcode_version=$(xcodebuild -version | tr ' \n' '-')" >> "$GITHUB_OUTPUT"
+          echo "tvos_sdk=$(xcrun --sdk appletvos --show-sdk-version)" >> "$GITHUB_OUTPUT"
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Rust nightly with rust-src (tvOS is a tier 3 target)
+        run: rustup toolchain install nightly --profile minimal --component rust-src
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            core/target
+          key: cargo-tvos-${{ runner.os }}-${{ hashFiles('core/Cargo.lock', 'core/Cargo.toml') }}
+          restore-keys: cargo-tvos-${{ runner.os }}-
+
+      - name: Cache stremio-core xcframework
+        id: cache-core-xcframework
+        uses: actions/cache@v4
+        with:
+          path: app/Vendor/StremioXCore.xcframework
+          key: stremio-core-xcframework-tvos-${{ runner.os }}-${{ steps.toolchain.outputs.xcode_version }}-${{ steps.toolchain.outputs.tvos_sdk }}-${{ hashFiles('core/Cargo.lock', 'core/Cargo.toml', 'core/rust-toolchain.toml', 'core/src/**', 'core/include/**', 'scripts/build-core-xcframework-tvos.sh') }}
+
+      - name: Build the stremio-core xcframework (tvOS device only)
+        if: steps.cache-core-xcframework.outputs.cache-hit != 'true'
+        run: ./scripts/build-core-xcframework-tvos.sh
+
+      - name: Subtitle fallback fonts (best effort)
+        run: |
+          mkdir -p app/Resources/fonts
+          if curl -sfL "https://github.com/mamaclapper/StremioX/releases/download/vendor-1/StremioX-subtitle-fonts-v2.zip" -o /tmp/fonts.zip \
+             && echo "11de005861655d43e53979325cdca3172951f93af566b6fc6778e6897dd53dbb  /tmp/fonts.zip" | shasum -a 256 -c -; then
+            unzip -qo /tmp/fonts.zip -d app/Resources/fonts
+          else
+            echo "::warning::subtitle fonts not available; non-Latin subtitles may show empty boxes"
+          fi
+
+      - name: Generate the Xcode project
+        run: cd app && xcodegen generate --spec project-nas.yml
+
+      - name: Build (unsigned Release)
+        run: |
+          cd app
+          xcodebuild -project SeiterTV.xcodeproj -scheme SeiterTV \
+            -configuration Release -destination 'generic/platform=tvOS' \
+            -derivedDataPath build/ci CODE_SIGNING_ALLOWED=NO build
+
+      - name: Package the IPA
+        run: |
+          mkdir -p out/ipa/Payload
+          cp -R app/build/ci/Build/Products/Release-appletvos/SeiterTV.app out/ipa/Payload/
+          (cd out/ipa && zip -qry ../SeiterTV.ipa Payload)
+          (cd out && shasum -a 256 SeiterTV.ipa | tee SHA256SUMS.txt)
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SeiterTV-ipa
+          path: |
+            out/SeiterTV.ipa
+            out/SHA256SUMS.txt
+
+      - name: Publish as the release asset seitertv-latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view seitertv-latest >/dev/null 2>&1 \
+            || gh release create seitertv-latest --prerelease --target "$GITHUB_SHA" \
+                 --title "SeiterTV (latest NAS-only build)" \
+                 --notes "Unsigned tvOS IPA of the NAS-only build. Add it to Resigner by URL."
+          gh release upload seitertv-latest out/SeiterTV.ipa out/SHA256SUMS.txt --clobber
+          echo "Built from $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"

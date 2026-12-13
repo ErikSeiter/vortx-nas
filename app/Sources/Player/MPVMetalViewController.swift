@@ -484,6 +484,24 @@ final class MPVMetalViewController: PlatformViewController {
         headers: [String: String]? = nil,
         live: Bool = false
     ) {
+        #if STREMIOX_NAS_ONLY
+        // NAS-only build: the single choke point every video URL passes through (initial play, source
+        // switches, retries, live TV). Remote http(s) URLs are rewritten to the NAS proxy, which fetches
+        // them from behind the VPN. Anything that cannot be routed is refused, never played directly.
+        var url = url
+        var headers = headers
+        switch StremioServer.nasRoute(for: url, headers: headers) {
+        case .direct:
+            break
+        case .viaNAS(let proxied):
+            url = proxied
+            headers = nil   // the proxy URL carries them; the NAS applies them to its own fetches
+        case .refuse(let reason):
+            mpvLog.error("NAS-only build: refusing to play (\(reason, privacy: .public))")
+            emit(MPVProperty.endFileError, "Blocked: this build only plays through the NAS (\(reason))")
+            return
+        }
+        #endif
         var args = [url.absoluteString]
         var options = [String]()
 

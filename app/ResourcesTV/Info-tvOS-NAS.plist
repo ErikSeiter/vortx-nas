@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Base Info.plist (Xcode merges its generated keys on top). The ATS exception lets the
+	     native client's URLSession reach the embedded streaming server at http://127.0.0.1:11470
+	     (cleartext loopback) to create torrents. libmpv playback isn't ATS-governed. -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>SeiterTV streams through the streaming server on your home network.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<!-- Schemes the player's "Play in" handoff may probe with canOpenURL; keep in sync
+	     with ExternalPlayers.candidates. -->
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>infuse</string>
+		<string>vlc-x-callback</string>
+		<string>vlc</string>
+		<string>senplayer</string>
+		<string>outplayer</string>
+		<string>nplayer-stremiox</string>
+		<string>mxplayer</string>
+	</array>
+</dict>
+</plist>

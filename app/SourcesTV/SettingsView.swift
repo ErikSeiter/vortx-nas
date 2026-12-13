@@ -286,7 +286,7 @@ struct SettingsView: View {
         if effectiveDirectLinksOnly {
             return PlaybackSettings.directLinksOnlyForced ? "NOT BUNDLED" : "DISABLED"
         }
-        return StremioServer.isCustom ? "CUSTOM" : "EMBEDDED"
+        return StremioServer.isCustom ? (StremioServer.nasOnly ? "NAS" : "CUSTOM") : "EMBEDDED"
     }
 
     // MARK: Appearance (accent + chrome)

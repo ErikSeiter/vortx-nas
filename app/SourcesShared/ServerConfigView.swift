@@ -32,7 +32,7 @@ struct ServerConfigView: View {
                         .buttonStyle(PrimaryActionStyle())
                     Button { test() } label: { Text(testing ? "Testing…" : "Test") }
                         .buttonStyle(ChipButtonStyle())
-                    Button { useEmbedded() } label: { Text("Use Embedded") }
+                    Button { useEmbedded() } label: { Text(StremioServer.nasOnly ? "Use NAS default" : "Use Embedded") }
                         .buttonStyle(ChipButtonStyle(selected: true, accent: Theme.Palette.danger, accentText: Theme.Palette.danger))
                 }
 

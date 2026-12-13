@@ -8,20 +8,106 @@ enum StremioServer {
     static let embedded = "http://127.0.0.1:11470"
     private static let urlKey = "stremiox.serverURL"
 
-    /// The active streaming-server base, the user's custom URL if set, else the embedded one.
+    /// The active streaming-server base, the user's custom URL if set, else the embedded one
+    /// (in the NAS-only build: else the NAS server).
     static var base: String {
         let v = UserDefaults.standard.string(forKey: urlKey) ?? ""
+        #if STREMIOX_NAS_ONLY
+        return v.isEmpty ? nasDefaultBase : v
+        #else
         return v.isEmpty ? embedded : v
+        #endif
     }
     static var isCustom: Bool { base != embedded }
 
     /// Whether the embedded server can proxy (the Lite build ships no node server, so it can't).
+    /// The NAS-only build has no embedded server either, but the NAS server does the proxying.
     static var canProxy: Bool {
-        #if STREMIOX_NO_EMBEDDED_SERVER
+        #if STREMIOX_NO_EMBEDDED_SERVER && !STREMIOX_NAS_ONLY
         return false
         #else
         return true
         #endif
+    }
+
+    // MARK: - NAS-only build (STREMIOX_NAS_ONLY)
+    //
+    // This build has no on-device server. Every http(s) video URL is rewritten to go through the
+    // Stremio server on the NAS (`/proxy/...`), which runs behind the VPN, so the Apple TV never
+    // fetches video bytes from the internet itself. There is deliberately NO fallback to the direct
+    // URL: if the NAS or its VPN is down, playback fails instead of leaking the Apple TV's own IP.
+
+    /// True in the NAS-only build.
+    static var nasOnly: Bool {
+        #if STREMIOX_NAS_ONLY
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    /// The NAS streaming server (gluetun's published port for the Stremio container). Changeable in
+    /// Settings > Streaming Server > Configure server if the NAS gets another address.
+    static let nasDefaultBase = "http://192.168.1.19:8470"
+
+    enum NASRoute: Equatable {
+        /// A local file, a LAN host or the NAS itself: play the URL as it is.
+        case direct
+        /// Play this NAS proxy URL instead of the original one.
+        case viaNAS(URL)
+        /// Do not play at all (fail closed).
+        case refuse(String)
+    }
+
+    /// Decide how a video URL may be played in the NAS-only build. Pure, no side effects.
+    static func nasRoute(for url: URL, headers: [String: String]?) -> NASRoute {
+        guard let scheme = url.scheme?.lowercased() else { return .refuse("URL has no scheme") }
+        if scheme == "file" { return .direct }
+        guard scheme == "http" || scheme == "https" else { return .refuse("unsupported scheme \(scheme)") }
+        guard let host = url.host?.lowercased(), !host.isEmpty else { return .refuse("URL has no host") }
+        if isLocalHost(host) { return .direct }
+        if let nasHost = URL(string: base)?.host?.lowercased(), host == nasHost { return .direct }
+        guard let proxied = nasProxyURL(for: url, scheme: scheme, host: host, headers: headers ?? [:]) else {
+            return .refuse("could not build the NAS proxy URL")
+        }
+        return .viaNAS(proxied)
+    }
+
+    /// Loopback, private-range and link-local hosts never leave the home network.
+    private static func isLocalHost(_ host: String) -> Bool {
+        if host == "localhost" || host == "::1" || host.hasSuffix(".local") { return true }
+        if host.contains(":") {   // IPv6 literal: unique-local (fc00::/7) or link-local (fe80::/10)
+            return host.hasPrefix("fe80") || host.hasPrefix("fc") || host.hasPrefix("fd")
+        }
+        let labels = host.split(separator: ".")
+        let nums = labels.compactMap { Int($0) }
+        guard labels.count == 4, nums.count == 4 else { return false }
+        let a = nums[0], b = nums[1]
+        return a == 127 || a == 10 || (a == 172 && (16 ... 31).contains(b))
+            || (a == 192 && b == 168) || (a == 169 && b == 254)
+    }
+
+    /// `{NAS}/proxy/d={origin}&h={Name:Value}.../{path}{?query}` (the same route format as
+    /// `proxiedURL`, but built for ANY remote stream, with or without headers). Uses the
+    /// percent-encoded path and query so signed URLs reach the server byte for byte.
+    private static func nasProxyURL(for streamURL: URL, scheme: String, host: String,
+                                    headers: [String: String]) -> URL? {
+        guard let comps = URLComponents(url: streamURL, resolvingAgainstBaseURL: false) else { return nil }
+        let path = comps.percentEncodedPath.isEmpty ? "/" : comps.percentEncodedPath
+        let search = comps.percentEncodedQuery.map { "?\($0)" } ?? ""
+        var origin = "\(scheme)://\(host.contains(":") ? "[\(host)]" : host)"
+        if let port = streamURL.port { origin += ":\(port)" }
+
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&=+/?:")   // encode separators so the qs parses cleanly
+        func enc(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s }
+
+        var qs = "d=\(enc(origin))"
+        // The server splits each h= on its FIRST colon into Name:Value; a NAME with a colon would mis-split.
+        for (name, value) in headers where !name.isEmpty && !name.contains(":") {
+            qs += "&h=\(enc("\(name):\(value)"))"
+        }
+        return URL(string: "\(base)/proxy/\(qs)\(path)\(search)")
     }
 
     /// Route a header-gated HTTP(S) stream through the embedded server's `/proxy/` endpoint, the

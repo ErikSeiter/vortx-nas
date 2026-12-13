@@ -6,7 +6,7 @@ enum PlaybackSettings {
     }
 
     static var directLinksOnlyForced: Bool {
-        #if STREMIOX_NO_EMBEDDED_SERVER
+        #if STREMIOX_NO_EMBEDDED_SERVER && !STREMIOX_NAS_ONLY
         true
         #else
         false
@@ -14,7 +14,7 @@ enum PlaybackSettings {
     }
 
     static var directLinksOnly: Bool {
-        #if STREMIOX_NO_EMBEDDED_SERVER
+        #if STREMIOX_NO_EMBEDDED_SERVER && !STREMIOX_NAS_ONLY
         true
         #else
         UserDefaults.standard.bool(forKey: Key.directLinksOnly)

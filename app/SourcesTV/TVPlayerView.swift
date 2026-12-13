@@ -1654,6 +1654,7 @@ struct TVPlayerView: View {
         guard let pre = preloaded, warmedID != pre.episodeID, let url = pre.stream.playableURL else { return }
         warmedID = pre.episodeID
         prepareTorrent(pre.stream)
+        #if !STREMIOX_NAS_ONLY
         var request = URLRequest(url: url)
         request.setValue("bytes=0-16777215", forHTTPHeaderField: "Range")   // first 16 MB
         request.timeoutInterval = 60
@@ -1664,6 +1665,11 @@ struct TVPlayerView: View {
             let size = (try? await URLSession.shared.data(for: request))?.0.count ?? -1
             log.info("warm result for \(id, privacy: .public): \(size) bytes")
         }
+        #else
+        // NAS-only build: no direct prefetch. The Apple TV must not pull video bytes from the internet
+        // itself, and the torrent peer search above already started on the NAS.
+        _ = url
+        #endif
     }
 
     /// Torrents: ask the embedded server to start fetching peers before playback. No-op for url/debrid.
