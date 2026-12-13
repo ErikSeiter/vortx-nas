@@ -5,7 +5,9 @@
 # Requires: Rust nightly + rust-src (tvOS is a tier-3 target, so std is built from source), Xcode.
 set -euo pipefail
 cd "$(dirname "$0")/../core"
-source "$HOME/.cargo/env" 2>/dev/null || true
+echo "build-core-xcframework-tvos: in $(pwd), cargo: $(command -v cargo || echo none)"
+# cargo is already on PATH on CI; sourcing rustup's env file under `set -u` can abort the whole script silently.
+set +u; source "$HOME/.cargo/env" 2>/dev/null || true; set -u
 
 BUILDSTD="-Z build-std=std,panic_abort"
 LIB="libstremiox_core.a"
