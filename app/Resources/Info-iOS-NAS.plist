@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Base Info.plist of the NAS-only iPad build (SeiterPad); Xcode merges its generated keys on top.
+	     The app has no streaming server of its own: it talks to the Stremio server on the NAS over plain
+	     HTTP on the home network, which needs the local-network permission and the ATS local exception. -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>SeiterPad streams through the streaming server on your home network.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<!-- Schemes the "Play in another app" handoff queries with canOpenURL; keep in sync with ExternalPlayers. -->
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>infuse</string>
+		<string>vlc-x-callback</string>
+		<string>vlc</string>
+	</array>
+</dict>
+</plist>

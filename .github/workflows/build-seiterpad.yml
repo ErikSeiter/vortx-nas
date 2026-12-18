@@ -1,0 +1,123 @@
+name: Build SeiterPad (NAS-only iPad IPA)
+
+# Builds the NAS-only iPhone/iPad app (scheme SeiterPad, see app/project-nas-pad.yml) on a GitHub macOS
+# runner and publishes the UNSIGNED .ipa as the release asset `seiterpad-latest`. Resigner on the NAS
+# fetches that asset by URL and signs it with the Apple ID, like any other app. Everything this consumes is
+# public: the stremio-core engine is built from the core/ crate in this repo, no secrets are needed.
+#
+#   https://github.com/ErikSeiter/vortx-nas/releases/download/seiterpad-latest/SeiterPad.ipa
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [nas-only]
+    paths:
+      - ".github/workflows/build-seiterpad.yml"
+      - "app/project-nas-pad.yml"
+      - "app/Resources/Info-iOS-NAS.plist"
+      - "app/SourcesiOS/**"
+      - "app/SourcesShared/**"
+      - "app/Sources/**"
+      - "core/**"
+      - "scripts/build-core-xcframework-ios.sh"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-seiterpad
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select the newest Xcode on the runner
+        run: |
+          XCODE="$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+          echo "Selecting $XCODE"
+          sudo xcode-select -s "$XCODE"
+
+      - name: Show toolchain
+        id: toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          echo "xcode_version=$(xcodebuild -version | tr ' \n' '-')" >> "$GITHUB_OUTPUT"
+          echo "ios_sdk=$(xcrun --sdk iphoneos --show-sdk-version)" >> "$GITHUB_OUTPUT"
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Rust nightly (iOS is a tier 2 target, std is prebuilt)
+        run: rustup toolchain install nightly --profile minimal
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            core/target
+          key: cargo-ios-${{ runner.os }}-${{ hashFiles('core/Cargo.lock', 'core/Cargo.toml') }}
+          restore-keys: cargo-ios-${{ runner.os }}-
+
+      - name: Cache stremio-core xcframework
+        id: cache-core-xcframework
+        uses: actions/cache@v4
+        with:
+          path: app/Vendor/StremioXCore.xcframework
+          key: stremio-core-xcframework-ios-${{ runner.os }}-${{ steps.toolchain.outputs.xcode_version }}-${{ steps.toolchain.outputs.ios_sdk }}-${{ hashFiles('core/Cargo.lock', 'core/Cargo.toml', 'core/rust-toolchain.toml', 'core/src/**', 'core/include/**', 'scripts/build-core-xcframework-ios.sh') }}
+
+      - name: Build the stremio-core xcframework (iOS device only)
+        if: steps.cache-core-xcframework.outputs.cache-hit != 'true'
+        run: ./scripts/build-core-xcframework-ios.sh
+
+      - name: Subtitle fallback fonts (best effort)
+        run: |
+          mkdir -p app/Resources/fonts
+          if curl -sfL "https://github.com/mamaclapper/StremioX/releases/download/vendor-1/StremioX-subtitle-fonts-v2.zip" -o /tmp/fonts.zip \
+             && echo "11de005861655d43e53979325cdca3172951f93af566b6fc6778e6897dd53dbb  /tmp/fonts.zip" | shasum -a 256 -c -; then
+            unzip -qo /tmp/fonts.zip -d app/Resources/fonts
+          else
+            echo "::warning::subtitle fonts not available; non-Latin subtitles may show empty boxes"
+          fi
+
+      - name: Generate the Xcode project
+        run: cd app && xcodegen generate --spec project-nas-pad.yml
+
+      - name: Build (unsigned Release)
+        run: |
+          cd app
+          xcodebuild -project SeiterPad.xcodeproj -scheme SeiterPad \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath build/ci CODE_SIGNING_ALLOWED=NO build
+
+      - name: Package the IPA
+        run: |
+          mkdir -p out/ipa/Payload
+          cp -R app/build/ci/Build/Products/Release-iphoneos/SeiterPad.app out/ipa/Payload/
+          (cd out/ipa && zip -qry ../SeiterPad.ipa Payload)
+          (cd out && shasum -a 256 SeiterPad.ipa | tee SHA256SUMS-pad.txt)
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SeiterPad-ipa
+          path: |
+            out/SeiterPad.ipa
+            out/SHA256SUMS-pad.txt
+
+      - name: Publish as the release asset seiterpad-latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view seiterpad-latest >/dev/null 2>&1 \
+            || gh release create seiterpad-latest --prerelease --target "$GITHUB_SHA" \
+                 --title "SeiterPad (latest NAS-only iPad build)" \
+                 --notes "Unsigned iPhone/iPad IPA of the NAS-only build. Add it to Resigner by URL."
+          gh release upload seiterpad-latest out/SeiterPad.ipa out/SHA256SUMS-pad.txt --clobber
+          echo "Built from $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
